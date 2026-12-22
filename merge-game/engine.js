@@ -1,0 +1,27 @@
+(()=>{'use strict';
+const D=window.GAME_DATA, SIZE=42, KEY='oldTownMerge_v2';
+const blank=()=>Array(SIZE).fill(null);
+const fresh=()=>{const b=blank();b[8]={t:'gen',id:'shed',charges:8};b[10]={t:'gen',id:'garden',charges:8};b[15]={t:'gen',id:'pantry',charges:8};b[18]={t:'gen',id:'cafe',charges:8};b[25]={t:'gen',id:'closet',charges:8};b[30]={t:'item',chain:'tools',level:0};b[31]={t:'item',chain:'tools',level:0};b[32]={t:'item',chain:'garden',level:0};b[33]={t:'item',chain:'garden',level:0};return {board:b,energy:100,maxEnergy:100,coins:350,gems:5,xp:0,level:1,restore:0,ordersDone:0,lastEnergy:Date.now(),lastDaily:'',lastChest:0,unlocked:['shed','garden','pantry','cafe','closet'],seen:{},story:0,dayTasks:0,history:[],created:0};};
+let state;
+try{state=JSON.parse(localStorage.getItem(KEY)||'null')}catch{state=null}
+if(!state||!Array.isArray(state.board)||state.board.length!==SIZE)state=fresh();
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){console.error('Save failed',e)}};
+const chain=id=>D.chains.find(c=>c.id===id);
+const generator=id=>D.generators.find(g=>g.id===id);
+const itemName=x=>chain(x.chain)?.items[x.level]||['❔','Неизвестно'];
+const snapshot=()=>{state.history.push(JSON.stringify({board:state.board,coins:state.coins,energy:state.energy,xp:state.xp,restore:state.restore,ordersDone:state.ordersDone}));if(state.history.length>8)state.history.shift()};
+const addXp=n=>{state.xp+=n;while(state.xp>=state.level*55){state.xp-=state.level*55;state.level++;state.energy=Math.min(state.maxEnergy,state.energy+20);state.coins+=100;notify('Новый уровень! +100 монет и 20 энергии')}};let notify=()=>{};
+function regen(){const now=Date.now();if(state.energy<state.maxEnergy){const n=Math.floor((now-state.lastEnergy)/120000);if(n>0){state.energy=Math.min(state.maxEnergy,state.energy+n);state.lastEnergy+=n*120000;save()}}else state.lastEnergy=now;D.generators.forEach(g=>{const idx=state.board.findIndex(x=>x?.t==='gen'&&x.id===g.id);if(idx>=0){let obj=state.board[idx];obj.charges=Math.min(g.charges,obj.charges||0)}})}
+function merge(a,b){if(!a||!b||a.t!=='item'||b.t!=='item'||a.chain!==b.chain||a.level!==b.level||a.level>=4)return false;snapshot();state.board[b.index]={t:'item',chain:a.chain,level:a.level+1};state.board[a.index]=null;state.created++;addXp(5);state.coins+=2;save();return true}
+function move(a,b){if(a===b||!state.board[a])return {ok:false};let x=state.board[a],y=state.board[b];if(y&&x.t==='item'&&y.t==='item'&&x.chain===y.chain&&x.level===y.level&&x.level<4){if(!merge({...x,index:a},{...y,index:b}))return {ok:false};return {ok:true,merged:true}}
+if(y)return {ok:false};snapshot();state.board[b]=x;state.board[a]=null;save();return {ok:true}}
+function produce(i){let gObj=state.board[i];if(!gObj||gObj.t!=='gen')return {ok:false,msg:'Выберите генератор'};let g=generator(gObj.id);if(!g)return {ok:false,msg:'Генератор недоступен'};if(state.energy<g.cost)return {ok:false,msg:'Не хватает энергии'};let target=state.board.findIndex(x=>x===null);if(target<0)return {ok:false,msg:'Поле заполнено — освободите ячейку'};if(gObj.charges<=0)return {ok:false,msg:'Генератор отдыхает'};snapshot();state.energy-=g.cost;gObj.charges--;state.board[target]={t:'item',chain:g.chain,level:0};state.lastEnergy=Date.now();addXp(1);save();return {ok:true,index:target,chain:g.chain}}
+function sell(i){let x=state.board[i];if(!x||x.t!=='item')return false;snapshot();let value=(x.level+1)*12;state.coins+=value;state.board[i]=null;save();return value}
+function undo(){let raw=state.history.pop();if(!raw)return false;let s=JSON.parse(raw);Object.assign(state,s);save();return true}
+function completeOrder(order){let found=state.board.findIndex(x=>x?.t==='item'&&x.chain===order.chain&&x.level===order.level);if(found<0)return false;snapshot();state.board[found]=null;state.coins+=order.reward;state.ordersDone++;state.restore=Math.min(100,state.restore+order.restore);addXp(12);state.dayTasks++;if(state.ordersDone>=3)state.story=Math.max(state.story,1);save();return true}
+function makeOrders(){const candidates=[];D.chains.forEach(c=>c.items.forEach((it,l)=>{if(l<4)candidates.push({chain:c.id,level:l})}));let seed=(new Date()).getDate()+state.ordersDone*7+state.level*3;let out=[];for(let i=0;i<3;i++){let p=candidates[(seed+i*11)%candidates.length],c=chain(p.chain),it=c.items[p.level];out.push({id:i,chain:p.chain,level:p.level,icon:it[0],name:it[1],reward:45+(p.level+1)*22,restore:5,desc:['Нужна помощь в мастерской','Жители ждут этот заказ','Для восстановления квартала'][i]})}return out}
+function daily(){let today=new Date().toLocaleDateString('en-CA');if(state.lastDaily===today)return false;state.lastDaily=today;state.coins+=100;state.energy=Math.min(state.maxEnergy,state.energy+30);state.gems+=1;save();return true}
+function unlockGenerator(id){if(state.unlocked.includes(id))return false;let g=generator(id);if(!g||state.coins<250)return false;state.coins-=250;state.unlocked.push(id);let pos=state.board.findIndex(x=>x===null);if(pos>=0)state.board[pos]={t:'gen',id,charges:g.charges};save();return true}
+function get(){return state}
+window.MergeEngine={data:D,get,save,chain,generator,itemName,regen,move,produce,sell,undo,completeOrder,makeOrders,daily,unlockGenerator,notify:f=>notify=f,reset:()=>{state=fresh();save()}};
+})();
